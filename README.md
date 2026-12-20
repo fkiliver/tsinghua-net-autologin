@@ -1,87 +1,74 @@
 # 清华大学校园网自动登录工具 (`auth4.tsinghua.edu.cn`)
 
-适用于 Windows 的清华大学校园网（深澜 Srun4K）后台自动登录与断线重连工具。常驻系统托盘运行，定时检测登录状态；一旦登录失效、切换网络或电脑从休眠唤醒，自动重新登录并保持在线。
+适用于 Windows 的清华大学校园网（深澜 Srun4K）可视化桌面客户端与后台自动重连工具。提供清爽的图形界面查看状态、修改账号密码与实时日志，并整合 Windows 系统托盘常驻守护；一旦登录失效、切换网络或电脑从休眠唤醒，自动重新登录并保持在线。
+
+## 功能亮点
+
+- **可视化主界面**（Python 标准库 `tkinter`，零第三方 GUI 依赖）：
+  - 实时显示登录状态（绿/黄/灰/红指示灯）、当前账号、本机 IP、已用流量、在线时长、账户余额、在线设备数与累计自动重连次数。
+  - 直接在界面中编辑认证地址、账号、密码（支持显示/隐藏切换）、外网/仅校内切换、检测间隔、`ac_id`、绕过系统代理、通知开关及 Windows 开机自启，点击“保存配置并应用”立即热生效。
+  - 内置实时彩色运行日志面板，并支持一键立即检查/登录与安全注销下线。
+- **系统托盘后台常驻**：
+  - 点击窗口右上角关闭按钮默认最小化到右下角系统托盘继续后台监测（不占任务栏）。
+  - 双击托盘图标或再次双击 `启动自动登录.bat` 即可立即唤出主界面。
+  - 开机自启自动以 `--minimized` 静默驻留托盘，不弹窗打扰。
+- **稳定可靠的深澜 Srun4K 认证引擎**：
+  - 对齐 `auth4.tsinghua.edu.cn` 现网协议（`rad_user_info` 状态检查 + 自动探测 `ac_id`/IP + `get_challenge` + `HMAC-MD5` / `XXTEA xEncode` / 自定义 Base64 / `SHA1 chksum` + `srun_portal`）。
+  - 默认绕过系统代理直连认证网关，兼容各类代理软件。
+  - 监听 Windows 休眠唤醒事件（`WM_POWERBROADCAST`）与系统时间跳跃，合盖唤醒后快速重连。
+  - 内置 12 秒防刷冷却（避免 `E2532`）与凭据错误 5 分钟退避（避免 `E2533` 账号锁定）。
 
 ## 文件说明
 
 | 文件 | 作用 |
 | --- | --- |
-| `config.example.json` | 配置文件模板（首次使用请复制为 `config.json` 并填入自己的账号密码） |
-| `tray_app.pyw` | Windows 系统托盘常驻程序（无黑框后台运行，带状态指示图标与右键菜单） |
-| `tsinghua_auth.py` | 核心认证与守护引擎（纯 Python 标准库，零外部依赖，支持命令行操作） |
-| `启动自动登录.bat` | 双击立即在后台启动托盘常驻程序 |
-| `停止自动登录.bat` | 安全退出正在运行的后台托盘程序 |
-| `查看状态.bat` | 查看当前校园网在线状态、IP、已用流量、开机自启状态及最近日志 |
-| `安装开机自启.bat` | 一键添加到 Windows 当前用户开机自启（无需管理员权限） |
+| `gui_app.py` | 可视化图形界面 + Windows 系统托盘常驻主程序 |
+| `tsinghua_auth.py` | 核心认证与守护引擎（纯 Python 标准库，支持命令行操作） |
+| `tray_app.pyw` | 无黑框双击入口（转发启动 `gui_app.py`） |
+| `config.example.json` | 配置文件模板（首次运行会自动复制为 `config.json`） |
+| `启动自动登录.bat` | 双击打开可视化界面并常驻系统托盘（若已在后台运行则唤出窗口） |
+| `停止自动登录.bat` | 安全退出正在运行的界面与后台托盘守护 |
+| `查看状态.bat` | 在命令行查看当前校园网在线状态、IP、流量及最近日志 |
+| `安装开机自启.bat` | 一键添加 Windows 当前用户开机自启（静默驻留托盘，无需管理员权限） |
 | `卸载开机自启.bat` | 一键移除开机自启 |
-| `logs/autologin.log` | 自动轮转的运行日志（最大 2MB × 3 份，已加入 `.gitignore`） |
 
 ## 环境要求
 
 - Windows 10 / 11
-- Python 3.10+（核心守护引擎 `tsinghua_auth.py` 零外部依赖）
-- 可选：`pywin32`（`pip install pywin32`，用于显示系统托盘图标；未安装时会自动降级为无界面后台静默守护）
+- Python 3.10+（内置 `tkinter`，直接运行即可打开可视化界面）
+- 推荐安装 `pywin32`（`pip install pywin32`）以启用系统托盘图标与休眠唤醒事件监听；未安装时主界面与自动重连功能仍可正常使用
 
 ## 快速使用
 
-1. **创建配置文件**：将 `config.example.json` 复制为 `config.json`（首次运行也会自动生成），并修改其中的 `username` 和 `password`：
-   ```json
-   {
-     "auth_host": "auth4.tsinghua.edu.cn",
-     "username": "your_username",
-     "password": "your_password",
-     "domain": "",
-     "ac_id": "auto",
-     "check_interval_seconds": 15,
-     "retry_interval_seconds": 12,
-     "auth_error_backoff_seconds": 300,
-     "timeout_seconds": 8,
-     "bypass_system_proxy": true,
-     "show_notifications": true
-   }
-   ```
-   > 配置文件支持热重载：修改并保存 `config.json` 后会自动生效，无需重启程序。`config.json` 已加入 `.gitignore`，不会被提交到 Git 仓库。
-2. **启动后台守护**：双击 `启动自动登录.bat`，右下角任务栏托盘会出现状态圆点图标：
-   - **绿色**：校园网在线正常
-   - **黄色**：正在检测 / 自动重新登录中
-   - **灰色**：尚未接入校园网（等待连接，接入后立即自动登录）
-   - **红色**：认证异常（例如密码错误或超出设备数量限制）
-3. **设置开机自动运行**：双击 `安装开机自启.bat`（或右键托盘图标勾选“开机自动启动”），即可每次开机自动在后台常驻。
+1. **双击 `启动自动登录.bat`** 打开可视化主界面（首次运行会自动由 `config.example.json` 生成 `config.json`）。
+2. 在界面的 **账号与监控配置** 区域填入你的清华校园网账号和密码，点击 **保存配置并应用**。
+3. 勾选 **Windows 开机自动后台启动**（或双击 `安装开机自启.bat`），之后每次开机都会自动在右下角托盘静默运行，登录失效自动重连。
+4. 点击右上角关闭按钮即可最小化到托盘继续后台运行；如需完全退出，点击界面右下角 **完全退出** 或右键托盘图标选择 **完全退出**。
 
-## 托盘右键菜单功能
-
-- **立即检查 / 重新登录**：不等检测周期，马上检查并在失效时重连
-- **查看详细状态**：弹窗显示当前账号、IP、已用流量、在线时长、余额和累计重连次数（双击托盘图标也可打开）
-- **编辑配置文件**：用记事本打开 `config.json`，保存后自动生效
-- **查看运行日志**：用记事本打开 `logs/autologin.log`
-- **开机自动启动**：一键开启或关闭开机自启
-- **退出**：安全停止后台监测并移除托盘图标
+> `config.json` 和 `logs/` 已加入 `.gitignore`，不会被提交到 Git 仓库。
 
 ## 命令行用法
 
 ```powershell
+# 启动可视化界面（同时常驻托盘）
+python tsinghua_auth.py --start-gui
+
+# 静默最小化到系统托盘启动
+python tsinghua_auth.py --start-tray
+
+# 安全退出正在运行的界面/托盘程序
+python tsinghua_auth.py --stop
+
 # 查看当前登录状态
 python tsinghua_auth.py --status
 
 # 立即检查一次，若登录失效则自动登录
 python tsinghua_auth.py --once
 
-# 在当前终端持续运行守护
+# 在终端持续运行守护（无界面）
 python tsinghua_auth.py --daemon
-
-# 后台启动 / 停止系统托盘程序
-python tsinghua_auth.py --start-tray
-python tsinghua_auth.py --stop
 
 # 设置 / 取消 Windows 开机自启
 python tsinghua_auth.py --install-startup
 python tsinghua_auth.py --uninstall-startup
 ```
-
-## 技术特性
-
-- 协议对齐 `auth4.tsinghua.edu.cn` 深澜 Srun4K 认证流程（`rad_user_info` 状态检查 + 自动探测 `ac_id`/IP + `get_challenge` + `HMAC-MD5` / `XXTEA xEncode` / 自定义 Base64 / `SHA1 chksum` + `srun_portal`）。
-- 默认绕过系统代理（`bypass_system_proxy: true`），即使开启代理软件也能直连校园网认证网关。
-- 监听 Windows 休眠唤醒事件（`WM_POWERBROADCAST`）与系统时间跳跃，合盖/睡眠唤醒后自动快速恢复网络。
-- 内置防高频重试冷却与凭据错误退避保护，避免触发深澜 10 秒防刷（`E2532`）或 5 分钟密码锁定（`E2533`）。
-- 支持仅校内访问切换：默认 `domain: ""` 访问外网；若只需校内免费流量可将 `config.json` 中 `domain` 设为 `"@tsinghua"`。

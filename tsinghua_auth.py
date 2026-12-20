@@ -44,6 +44,7 @@ APP_NAME = "TsinghuaNetAutoLogin"
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 SINGLE_INSTANCE_MUTEX = "Global\\TsinghuaAuth4AutoLoginMutex_v1"
 TRAY_WINDOW_CLASS = "TsinghuaAutoLoginTrayWnd"
+WM_APP_SHOW_GUI = 0x8001
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
@@ -1153,9 +1154,12 @@ def get_pythonw_executable() -> str:
 
 def get_startup_command() -> str:
     pythonw = get_pythonw_executable()
+    gui_script = os.path.join(BASE_DIR, "gui_app.py")
+    if os.path.exists(gui_script):
+        return f'"{pythonw}" "{gui_script}" --minimized'
     tray_script = os.path.join(BASE_DIR, "tray_app.pyw")
     if os.path.exists(tray_script):
-        return f'"{pythonw}" "{tray_script}"'
+        return f'"{pythonw}" "{tray_script}" --minimized'
     return f'"{pythonw}" "{os.path.abspath(__file__)}" --daemon --no-console'
 
 
@@ -1213,23 +1217,46 @@ def find_tray_window() -> int:
     return int(hwnd or 0)
 
 
-def start_tray_background(config_path: str = DEFAULT_CONFIG_PATH) -> tuple[bool, str]:
+def show_running_gui_window() -> bool:
     if sys.platform != "win32":
-        return False, "系统托盘模式仅支持 Windows"
+        return False
+    import ctypes.wintypes as wt
+
+    hwnd = find_tray_window()
+    if not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.PostMessageW.restype = wt.BOOL
+    return bool(user32.PostMessageW(hwnd, WM_APP_SHOW_GUI, 0, 0))
+
+
+def start_tray_background(
+    config_path: str = DEFAULT_CONFIG_PATH, minimized: bool = False
+) -> tuple[bool, str]:
+    if sys.platform != "win32":
+        return False, "图形界面与系统托盘模式仅支持 Windows"
     if find_tray_window():
+        if not minimized and show_running_gui_window():
+            return True, "清华大学校园网自动登录工具已在运行，已为您唤出可视化主界面。"
         return True, "清华大学校园网自动登录工具已在后台运行（请查看右下角系统托盘图标）。"
 
     pythonw = get_pythonw_executable()
-    tray_script = os.path.join(BASE_DIR, "tray_app.pyw")
-    if not os.path.exists(tray_script):
-        return False, f"未找到托盘程序文件: {tray_script}"
+    gui_script = os.path.join(BASE_DIR, "gui_app.py")
+    target_script = (
+        gui_script if os.path.exists(gui_script) else os.path.join(BASE_DIR, "tray_app.pyw")
+    )
+    if not os.path.exists(target_script):
+        return False, f"未找到界面程序文件: {target_script}"
 
     creationflags = (
         getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
         | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
     )
-    cmd = [pythonw, tray_script, os.path.abspath(config_path)]
+    cmd = [pythonw, target_script, "--config", os.path.abspath(config_path)]
+    if minimized:
+        cmd.append("--minimized")
     try:
         subprocess.Popen(
             cmd,
@@ -1241,7 +1268,6 @@ def start_tray_background(config_path: str = DEFAULT_CONFIG_PATH) -> tuple[bool,
             creationflags=creationflags,
         )
     except OSError:
-        # 若当前作业对象不允许 CREATE_BREAKAWAY_FROM_JOB，则去掉该标志重试
         fallback_flags = (
             getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
@@ -1256,11 +1282,13 @@ def start_tray_background(config_path: str = DEFAULT_CONFIG_PATH) -> tuple[bool,
             creationflags=fallback_flags,
         )
 
-    for _ in range(30):
+    for _ in range(35):
         if find_tray_window():
-            return True, "已在后台启动清华大学校园网自动登录工具（请查看右下角系统托盘图标）。"
+            if minimized:
+                return True, "已在后台启动清华大学校园网自动登录工具（最小化到系统托盘）。"
+            return True, "已启动清华大学校园网自动登录可视化界面（同时常驻系统托盘）。"
         time.sleep(0.15)
-    return True, "已发送后台启动请求，请查看右下角系统托盘图标或 logs/autologin.log。"
+    return True, "已发送启动请求，请查看主窗口、系统托盘图标或 logs/autologin.log。"
 
 
 def stop_tray_background() -> tuple[bool, str]:
@@ -1334,8 +1362,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     mode.add_argument("--logout", action="store_true", help="注销当前设备登录")
     mode.add_argument("--install-startup", action="store_true", help="设置 Windows 开机自启")
     mode.add_argument("--uninstall-startup", action="store_true", help="取消 Windows 开机自启")
-    mode.add_argument("--start-tray", action="store_true", help="后台无黑框启动系统托盘常驻程序")
-    mode.add_argument("--stop", action="store_true", help="安全退出正在运行的后台托盘程序")
+    mode.add_argument("--start-gui", action="store_true", help="启动可视化主界面并常驻系统托盘")
+    mode.add_argument("--start-tray", action="store_true", help="以最小化托盘方式后台启动")
+    mode.add_argument("--stop", action="store_true", help="安全退出正在运行的后台托盘/界面程序")
     parser.add_argument("--no-console", action="store_true", help="不向控制台输出日志")
 
     args = parser.parse_args(argv)
@@ -1350,8 +1379,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(msg)
         return 0 if ok else 1
 
+    if args.start_gui:
+        ok, msg = start_tray_background(args.config, minimized=False)
+        print(msg)
+        return 0 if ok else 1
+
     if args.start_tray:
-        ok, msg = start_tray_background(args.config)
+        ok, msg = start_tray_background(args.config, minimized=True)
         print(msg)
         return 0 if ok else 1
 
