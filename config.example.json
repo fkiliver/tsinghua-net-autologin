@@ -1,0 +1,13 @@
+{
+  "auth_host": "auth4.tsinghua.edu.cn",
+  "username": "your_username",
+  "password": "your_password",
+  "domain": "",
+  "ac_id": "auto",
+  "check_interval_seconds": 15,
+  "retry_interval_seconds": 12,
+  "auth_error_backoff_seconds": 300,
+  "timeout_seconds": 8,
+  "bypass_system_proxy": true,
+  "show_notifications": true
+}
