@@ -6,12 +6,16 @@ logs/
 assets/
 *.log
 
-# Python 缓存
+# Python 缓存与打包产物
 __pycache__/
 *.py[cod]
 *$py.class
 .venv/
 venv/
+build/
+dist/
+*.spec
+*.exe
 
 # 系统与编辑器文件
 .DS_Store

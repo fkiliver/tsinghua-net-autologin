@@ -38,6 +38,7 @@ from tsinghua_auth import (
     AuthConfig,
     AutoLoginDaemon,
     BASE_DIR,
+    DATA_DIR,
     DEFAULT_CONFIG_PATH,
     DaemonSnapshot,
     LOG_FILE,
@@ -52,7 +53,7 @@ from tsinghua_auth import (
     uninstall_startup,
 )
 
-ASSETS_DIR = os.path.join(BASE_DIR, "assets")
+ASSETS_DIR = os.path.join(DATA_DIR, "assets")
 
 # 配色方案（清华紫 + 现代浅色卡片）
 COLOR_BG = "#F4F5F9"
@@ -160,7 +161,15 @@ def _create_circle_ico_bytes(
 
 
 def ensure_tray_icons() -> dict[str, str]:
-    os.makedirs(ASSETS_DIR, exist_ok=True)
+    target_dir = ASSETS_DIR
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except OSError:
+        import tempfile
+
+        target_dir = os.path.join(tempfile.gettempdir(), "TsinghuaNetAutoLogin", "assets")
+        os.makedirs(target_dir, exist_ok=True)
+
     palette = {
         "online": (34, 197, 94),
         "reconnecting": (245, 158, 11),
@@ -171,7 +180,7 @@ def ensure_tray_icons() -> dict[str, str]:
     }
     paths: dict[str, str] = {}
     for state, rgb in palette.items():
-        path = os.path.join(ASSETS_DIR, f"status_{state}.ico")
+        path = os.path.join(target_dir, f"status_{state}.ico")
         if not os.path.exists(path):
             try:
                 with open(path, "wb") as f:
@@ -406,7 +415,7 @@ class Win32TrayBridge:
                 f"状态: {snap.summary[:56]}",
             )
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
-            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SHOW, "打开主界面")
+            win32gui.AppendMenu(menu, win32con.MF_STRING, ID_SHOW, "打开设置界面")
             win32gui.SetMenuDefaultItem(menu, ID_SHOW, 0)
             win32gui.AppendMenu(menu, win32con.MF_STRING, ID_CHECK, "立即检查 / 重新登录")
             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, "")
@@ -462,9 +471,8 @@ class Win32TrayBridge:
             if msg == WM_TRAYICON:
                 if lparam == win32con.WM_RBUTTONUP:
                     show_menu()
-                elif lparam in (win32con.WM_LBUTTONDBLCLK, win32con.WM_LBUTTONUP):
-                    if lparam == win32con.WM_LBUTTONDBLCLK:
-                        self.on_show_window()
+                elif lparam in (win32con.WM_LBUTTONUP, win32con.WM_LBUTTONDBLCLK):
+                    self.on_show_window()
                 return 0
             if msg == win32con.WM_COMMAND:
                 cmd = win32api.LOWORD(wparam)
@@ -583,12 +591,18 @@ class TsinghuaAutoLoginGUI:
         self.root.title("清华大学校园网自动登录")
         self.root.configure(bg=COLOR_BG)
 
-        app_icon = self.icon_paths.get("app")
-        if app_icon and os.path.exists(app_icon):
+        if getattr(sys, "frozen", False):
             try:
-                self.root.iconbitmap(app_icon)
+                self.root.iconbitmap(sys.executable)
             except Exception:
                 pass
+        else:
+            app_icon = self.icon_paths.get("app")
+            if app_icon and os.path.exists(app_icon):
+                try:
+                    self.root.iconbitmap(app_icon)
+                except Exception:
+                    pass
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_button)
 
@@ -1030,8 +1044,8 @@ class TsinghuaAutoLoginGUI:
         except Exception as e:
             self.logger.error("读取配置失败: %s", e)
             return
-        self.var_username.set(cfg.username)
-        self.var_password.set(cfg.password)
+        self.var_username.set("" if cfg.username == "your_username" else cfg.username)
+        self.var_password.set("" if cfg.password == "your_password" else cfg.password)
         self.var_host.set(cfg.auth_host)
         self.var_ac_id.set(cfg.ac_id)
         self.var_interval.set(str(cfg.check_interval_seconds))
@@ -1084,6 +1098,7 @@ class TsinghuaAutoLoginGUI:
         raw.setdefault("timeout_seconds", 8)
 
         try:
+            os.makedirs(os.path.dirname(os.path.abspath(self.config_path)), exist_ok=True)
             with open(self.config_path, "w", encoding="utf-8") as f:
                 json.dump(raw, f, ensure_ascii=False, indent=2)
                 f.write("\n")
@@ -1302,7 +1317,8 @@ class TsinghuaAutoLoginGUI:
     def run(self) -> int:
         self.tray.start()
         self.daemon.start_in_background()
-        if self.start_minimized and self.tray.available:
+        # 仅在已配置账号密码时允许启动直接最小化，首次使用直接显示设置界面方便填写账号密码
+        if self.start_minimized and self.tray.available and self.daemon.config.has_credentials:
             self.root.withdraw()
         self.root.after(150, self._poll_queues)
         try:

@@ -46,9 +46,32 @@ SINGLE_INSTANCE_MUTEX = "Global\\TsinghuaAuth4AutoLoginMutex_v1"
 TRAY_WINDOW_CLASS = "TsinghuaAutoLoginTrayWnd"
 WM_APP_SHOW_GUI = 0x8001
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
-LOG_DIR = os.path.join(BASE_DIR, "logs")
+def _resolve_base_dir() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _resolve_data_dir(base_dir: str) -> str:
+    """优先使用程序所在目录（绿色便携模式）；若无写权限则回退到 LocalAppData。"""
+    try:
+        os.makedirs(os.path.join(base_dir, "logs"), exist_ok=True)
+        probe = os.path.join(base_dir, "logs", ".write_probe")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("")
+        os.remove(probe)
+        return base_dir
+    except OSError:
+        local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        fallback = os.path.join(local_app, APP_NAME)
+        os.makedirs(fallback, exist_ok=True)
+        return fallback
+
+
+BASE_DIR = _resolve_base_dir()
+DATA_DIR = _resolve_data_dir(BASE_DIR)
+DEFAULT_CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
+LOG_DIR = os.path.join(DATA_DIR, "logs")
 LOG_FILE = os.path.join(LOG_DIR, "autologin.log")
 
 USER_AGENT = (
@@ -294,13 +317,28 @@ class AuthConfig:
     @classmethod
     def from_file(cls, path: str) -> "AuthConfig":
         if not os.path.exists(path):
-            example_path = os.path.join(os.path.dirname(os.path.abspath(path)), "config.example.json")
+            parent_dir = os.path.dirname(os.path.abspath(path))
+            os.makedirs(parent_dir, exist_ok=True)
+            example_path = os.path.join(parent_dir, "config.example.json")
             if os.path.exists(example_path):
                 shutil.copyfile(example_path, path)
             else:
-                raise FileNotFoundError(
-                    f"未找到配置文件 {path}，请将 config.example.json 复制为 config.json 并填写账号密码。"
-                )
+                default_data = {
+                    "auth_host": "auth4.tsinghua.edu.cn",
+                    "username": "",
+                    "password": "",
+                    "domain": "",
+                    "ac_id": "auto",
+                    "check_interval_seconds": 15,
+                    "retry_interval_seconds": 12,
+                    "auth_error_backoff_seconds": 300,
+                    "timeout_seconds": 8,
+                    "bypass_system_proxy": True,
+                    "show_notifications": True,
+                }
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(default_data, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
         with open(path, "r", encoding="utf-8-sig") as f:
             raw = json.load(f)
 
@@ -332,6 +370,15 @@ class AuthConfig:
     @property
     def full_username(self) -> str:
         return f"{self.username}{self.domain}"
+
+    @property
+    def has_credentials(self) -> bool:
+        return bool(
+            self.username
+            and self.password
+            and self.username != "your_username"
+            and self.password != "your_password"
+        )
 
 
 @dataclasses.dataclass
@@ -936,6 +983,15 @@ class AutoLoginDaemon:
             return True
 
         # 已连上校园网，但当前未认证 / 登录已失效
+        if not self.config.has_credentials:
+            self._update_snapshot(
+                state="error",
+                summary="请先配置校园网账号和密码",
+                last_check_time=now,
+                last_error="尚未填写账号或密码，请在主界面输入后点击“保存配置并应用”",
+            )
+            return False
+
         if not force_login_check and now < self._backoff_until_ts:
             remain = int(self._backoff_until_ts - now)
             self._update_snapshot(
@@ -1153,6 +1209,8 @@ def get_pythonw_executable() -> str:
 
 
 def get_startup_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{os.path.abspath(sys.executable)}" --minimized'
     pythonw = get_pythonw_executable()
     gui_script = os.path.join(BASE_DIR, "gui_app.py")
     if os.path.exists(gui_script):
